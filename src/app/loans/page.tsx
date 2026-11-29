@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState, useEffect, useMemo } from "react";
-import { getLoans, Loan, calculateLoanDaysRemaining, parseHotspotLoanMeta, returnHotspotLoan, GroupedHotspotLoan, returnLentComponent } from "@/lib/api";
+import { getLoans, Loan, calculateLoanDaysRemaining, parseHotspotLoanMeta, returnHotspotLoan, GroupedHotspotLoan, returnLentComponent, updateLoan } from "@/lib/api";
 import { LendModal } from "@/components/loans/LendModal";
 import { ReturnLoanModal } from "@/components/loans/ReturnLoanModal";
 import { EditLoanModal } from "@/components/loans/EditLoanModal";
@@ -23,7 +23,11 @@ import {
   ChevronDown,
   ChevronUp,
   Pencil,
-  Users
+  Users,
+  Square,
+  CheckSquare,
+  CalendarPlus,
+  X
 } from "lucide-react";
 import Link from "next/link";
 import { useNetworkState } from "@/hooks/useNetworkState";
@@ -62,8 +66,72 @@ export default function LoansPage() {
   const [expandedGroupIds, setExpandedGroupIds] = useState<Set<string>>(new Set());
   const [collapsedBorrowerKeys, setCollapsedBorrowerKeys] = useState<Set<string>>(new Set());
   const [editingTarget, setEditingTarget] = useState<LoanDisplayItem | null>(null);
+  const [selectedLoanIds, setSelectedLoanIds] = useState<Set<string>>(new Set());
+  const [isExtendingDueDates, setIsExtendingDueDates] = useState(false);
+  const [customExtendDays, setCustomExtendDays] = useState<string>("7");
+  const [showCustomExtendInput, setShowCustomExtendInput] = useState(false);
 
   const { isOnline } = useNetworkState();
+
+  const toggleSelectLoan = (loanId: string) => {
+    setSelectedLoanIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(loanId)) next.delete(loanId);
+      else next.add(loanId);
+      return next;
+    });
+  };
+
+  const toggleSelectLoans = (loanIds: string[]) => {
+    if (loanIds.length === 0) return;
+    setSelectedLoanIds((prev) => {
+      const next = new Set(prev);
+      const allSelected = loanIds.every((id) => next.has(id));
+      if (allSelected) {
+        loanIds.forEach((id) => next.delete(id));
+      } else {
+        loanIds.forEach((id) => next.add(id));
+      }
+      return next;
+    });
+  };
+
+  const handleExtendSelectedDueDates = async (mode: 'days' | 'month', daysValue?: number) => {
+    if (selectedLoanIds.size === 0 || isExtendingDueDates) return;
+    if (mode === 'days' && (!daysValue || daysValue <= 0 || isNaN(daysValue))) {
+      alert("Please enter a valid positive number of days.");
+      return;
+    }
+
+    setIsExtendingDueDates(true);
+    try {
+      const ids = Array.from(selectedLoanIds);
+      for (const id of ids) {
+        const loan = loans.find((l) => l.id === id);
+        if (!loan) continue;
+        const baseStr = loan.due_date ? loan.due_date.split('T')[0] : new Date().toISOString().split('T')[0];
+        const parts = baseStr.split('-').map(Number);
+        const date = parts.length === 3 ? new Date(parts[0], parts[1] - 1, parts[2]) : new Date(baseStr);
+        if (mode === 'month') {
+          date.setMonth(date.getMonth() + 1);
+        } else {
+          date.setDate(date.getDate() + (daysValue || 0));
+        }
+        const y = date.getFullYear();
+        const m = String(date.getMonth() + 1).padStart(2, '0');
+        const d = String(date.getDate()).padStart(2, '0');
+        await updateLoan(id, { due_date: `${y}-${m}-${d}` });
+      }
+      await load();
+      setSelectedLoanIds(new Set());
+      setShowCustomExtendInput(false);
+    } catch (err: any) {
+      console.error(err);
+      alert("Failed to extend due dates: " + (err?.message || "Unknown error"));
+    } finally {
+      setIsExtendingDueDates(false);
+    }
+  };
 
   const toggleBorrowerCollapsed = (key: string) => {
     setCollapsedBorrowerKeys((prev) => {
@@ -623,6 +691,29 @@ export default function LoansPage() {
                     }`}
                   >
                     <div className="flex items-center gap-3 min-w-0">
+                      {!bGroup.isReturned && activeTab === 'active' && (() => {
+                        const groupLoanIds = bGroup.items.flatMap((it) =>
+                          it.type === 'hotspot_group' ? it.group.loans.map((l) => l.id) : [it.loan.id]
+                        );
+                        const allSelected = groupLoanIds.length > 0 && groupLoanIds.every((id) => selectedLoanIds.has(id));
+                        return (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              toggleSelectLoans(groupLoanIds);
+                            }}
+                            className={`p-1 -ml-1 rounded transition-colors shrink-0 ${
+                              allSelected
+                                ? 'text-amber-400 hover:text-amber-300'
+                                : 'text-zinc-500 hover:text-amber-300'
+                            }`}
+                            title={allSelected ? `Deselect all items for ${bGroup.name}` : `Select all items for ${bGroup.name}`}
+                          >
+                            {allSelected ? <CheckSquare className="h-4 w-4 text-amber-400" /> : <Square className="h-4 w-4" />}
+                          </button>
+                        );
+                      })()}
                       <div className={`w-10 h-10 rounded-full flex items-center justify-center shrink-0 border transition-transform group-hover/hdr:scale-105 ${
                         bGroup.isOverdue
                           ? 'bg-red-500/10 border-red-500/30 text-red-400'
@@ -731,6 +822,22 @@ export default function LoansPage() {
                             >
                               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                                 <div className="flex items-center gap-2.5 min-w-0">
+                                  {!isRet && activeTab === 'active' && (() => {
+                                    const grpIds = group.loans.map((l) => l.id);
+                                    const allGrpSelected = grpIds.length > 0 && grpIds.every((id) => selectedLoanIds.has(id));
+                                    return (
+                                      <button
+                                        type="button"
+                                        onClick={() => toggleSelectLoans(grpIds)}
+                                        className={`p-1 -ml-1 rounded transition-colors shrink-0 ${
+                                          allGrpSelected ? 'text-amber-400 hover:text-amber-300' : 'text-zinc-500 hover:text-amber-300'
+                                        }`}
+                                        title={allGrpSelected ? "Deselect container items" : "Select container items"}
+                                      >
+                                        {allGrpSelected ? <CheckSquare className="h-4 w-4 text-amber-400" /> : <Square className="h-4 w-4" />}
+                                      </button>
+                                    );
+                                  })()}
                                   <span className="p-1.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/30 shrink-0">
                                     <Layers className="h-4 w-4" />
                                   </span>
@@ -860,6 +967,24 @@ export default function LoansPage() {
                             className="p-3.5 bg-[#141210] border border-[#2e2a25] hover:border-[#423d34] rounded-lg transition-colors flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                           >
                             <div className="flex items-center gap-2.5 min-w-0">
+                              {!isRet && activeTab === 'active' && (
+                                <button
+                                  type="button"
+                                  onClick={() => toggleSelectLoan(loan.id)}
+                                  className={`p-1 -ml-1 rounded transition-colors shrink-0 ${
+                                    selectedLoanIds.has(loan.id)
+                                      ? 'text-amber-400 hover:text-amber-300'
+                                      : 'text-zinc-500 hover:text-amber-300'
+                                  }`}
+                                  title={selectedLoanIds.has(loan.id) ? "Deselect item" : "Select item"}
+                                >
+                                  {selectedLoanIds.has(loan.id) ? (
+                                    <CheckSquare className="h-4 w-4 text-amber-400" />
+                                  ) : (
+                                    <Square className="h-4 w-4" />
+                                  )}
+                                </button>
+                              )}
                               <span className={`p-1.5 rounded shrink-0 ${
                                 isComp ? 'bg-brand-accent/20 text-brand-accent' : 'bg-emerald-500/20 text-emerald-400'
                               }`}>
@@ -1360,6 +1485,97 @@ export default function LoansPage() {
             load();
           }}
         />
+      )}
+
+      {/* Floating Batch Action Bar for Extending Due Dates */}
+      {selectedLoanIds.size > 0 && (
+        <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-50 w-[95%] max-w-2xl bg-[#181512]/95 border border-amber-500/60 backdrop-blur-md rounded-xl shadow-2xl p-3.5 animate-in fade-in slide-in-from-bottom-4 duration-150">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <span className="flex h-2.5 w-2.5 rounded-full bg-amber-400 animate-pulse" />
+              <span className="text-xs font-bold text-amber-300 uppercase tracking-wider">
+                {selectedLoanIds.size} {selectedLoanIds.size === 1 ? "Item" : "Items"} Selected
+              </span>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-[11px] text-zinc-400 flex items-center gap-1 mr-1">
+                <CalendarPlus className="h-3.5 w-3.5 text-amber-400" />
+                <span>Extend Due Date:</span>
+              </span>
+
+              <button
+                type="button"
+                disabled={isExtendingDueDates}
+                onClick={() => handleExtendSelectedDueDates('days', 10)}
+                className="px-2.5 py-1.5 bg-[#24201b] hover:bg-amber-500/20 text-amber-300 border border-amber-500/40 rounded text-xs font-semibold transition-colors disabled:opacity-50"
+              >
+                +10 Days
+              </button>
+
+              <button
+                type="button"
+                disabled={isExtendingDueDates}
+                onClick={() => handleExtendSelectedDueDates('month')}
+                className="px-2.5 py-1.5 bg-[#24201b] hover:bg-amber-500/20 text-amber-300 border border-amber-500/40 rounded text-xs font-semibold transition-colors disabled:opacity-50"
+              >
+                +1 Month
+              </button>
+
+              {!showCustomExtendInput ? (
+                <button
+                  type="button"
+                  disabled={isExtendingDueDates}
+                  onClick={() => setShowCustomExtendInput(true)}
+                  className="px-2.5 py-1.5 bg-[#24201b] hover:bg-[#302b24] text-zinc-200 border border-[#3d372f] rounded text-xs font-semibold transition-colors disabled:opacity-50"
+                >
+                  Custom...
+                </button>
+              ) : (
+                <div className="flex items-center gap-1.5 bg-[#12100e] border border-amber-500/50 rounded px-2 py-1">
+                  <input
+                    type="number"
+                    min={1}
+                    max={3650}
+                    value={customExtendDays}
+                    onChange={(e) => setCustomExtendDays(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        handleExtendSelectedDueDates('days', parseInt(customExtendDays, 10));
+                      }
+                    }}
+                    className="w-14 bg-transparent text-xs text-white font-mono focus:outline-none text-center"
+                    placeholder="Days"
+                    autoFocus
+                  />
+                  <span className="text-[10px] text-zinc-400">days</span>
+                  <button
+                    type="button"
+                    disabled={isExtendingDueDates}
+                    onClick={() => handleExtendSelectedDueDates('days', parseInt(customExtendDays, 10))}
+                    className="px-2 py-0.5 bg-amber-500 hover:bg-amber-400 text-black text-[11px] font-bold rounded transition-colors disabled:opacity-50"
+                  >
+                    {isExtendingDueDates ? "..." : "Apply"}
+                  </button>
+                </div>
+              )}
+
+              <button
+                type="button"
+                disabled={isExtendingDueDates}
+                onClick={() => {
+                  setSelectedLoanIds(new Set());
+                  setShowCustomExtendInput(false);
+                }}
+                className="p-1.5 text-zinc-400 hover:text-white hover:bg-white/10 rounded transition-colors ml-1"
+                title="Clear selection"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
     </div>

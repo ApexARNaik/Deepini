@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect, useRef, useCallback } from "react";
-import { SpatialPhoto, SpatialHotspot, getPhotosForRoom, getHotspotsForPhoto, getHotspotById, uploadPhotoAndCreate, replaceSpatialPhoto, batchUpdateHotspotPoints, insertIntermediateSpatialPhoto, createHotspot, updateHotspot, getFullHotspotPath, getInventory, filterAndRankInventory, ComponentWithTotals, getHotspotComponents, updateHotspotComponents, getRoom, updatePhotoLabel, deleteSpatialPhoto, deleteHotspot, updateRoom, deleteRoom, reorderSpatialPhotos, isPersonalItem, undoInsertIntermediateSpatialPhoto, undoReplaceSpatialPhoto, restoreDeletedHotspot, serializeSpatialPhotoTree, restoreDeletedSpatialPhotoTree, moveSpatialHotspot, Project, getProjectsForHotspot, SpatialNote, ResolvedSpatialNote, getSpatialNotesForPhoto, createSpatialNote, updateSpatialNote, deleteSpatialNote, getActiveLoansForHotspotTree, returnLentComponent, Loan, getMultipleHotspotsSummary } from "@/lib/api";
+import { SpatialPhoto, SpatialHotspot, getPhotosForRoom, getHotspotsForPhoto, getHotspotById, uploadPhotoAndCreate, replaceSpatialPhoto, batchUpdateHotspotPoints, insertIntermediateSpatialPhoto, createHotspot, updateHotspot, getFullHotspotPath, getInventory, filterAndRankInventory, ComponentWithTotals, getHotspotComponents, updateHotspotComponents, getRoom, updatePhotoLabel, deleteSpatialPhoto, deleteHotspot, updateRoom, deleteRoom, reorderSpatialPhotos, isPersonalItem, undoInsertIntermediateSpatialPhoto, undoReplaceSpatialPhoto, restoreDeletedHotspot, serializeSpatialPhotoTree, restoreDeletedSpatialPhotoTree, moveSpatialHotspot, Project, getProjectsForHotspot, SpatialNote, ResolvedSpatialNote, getSpatialNotesForPhoto, createSpatialNote, updateSpatialNote, deleteSpatialNote, getActiveLoansForHotspotTree, returnLentComponent, Loan, getMultipleHotspotsSummary, parseHotspotLoanMeta, calculateLoanDaysRemaining } from "@/lib/api";
 import { HotspotCanvas } from "./HotspotCanvas";
 import { HotspotConfigModal } from "./HotspotConfigModal";
 import { SpatialNoteModal } from "./SpatialNoteModal";
@@ -12,7 +12,7 @@ import { ComponentQuickViewModal } from "@/components/inventory/ComponentQuickVi
 import { ImagePreviewModal } from "@/components/inventory/ImagePreviewModal";
 import { ThemedNumberInput } from "@/components/ThemedNumberInput";
 import { LendModal } from "@/components/loans/LendModal";
-import { ChevronRight, ChevronLeft, ChevronUp, ChevronDown, Plus, Edit2, X, Search, Archive, FolderArchive, ExternalLink, Trash2, GripVertical, MapPin, Crop, ImageIcon, RefreshCw, Layers, RotateCcw, ArrowRightLeft, SlidersHorizontal, Eye, StickyNote, Share2, CheckSquare, Square } from "lucide-react";
+import { ChevronRight, ChevronLeft, ChevronUp, ChevronDown, Plus, Edit2, X, Search, Archive, FolderArchive, ExternalLink, Trash2, GripVertical, MapPin, Crop, ImageIcon, RefreshCw, Layers, RotateCcw, ArrowRightLeft, SlidersHorizontal, Eye, StickyNote, Share2, CheckSquare, Square, Package, Compass, Clock } from "lucide-react";
 import { useNetworkState } from "@/hooks/useNetworkState";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -287,6 +287,26 @@ export function RoomView({ roomId, locateHotspotId }: Props) {
     getActiveLoansForHotspotTree(selectedLeafHotspot.id)
       .then(setActiveLeafLoans)
       .catch(console.error);
+  }, [selectedLeafHotspot]);
+
+  const handleReturnSingleLeafLoan = useCallback(async (loan: Loan) => {
+    if (!selectedLeafHotspot) return;
+    const compName = loan.component_name || loan.component?.name || (loan.loan_type === 'project' ? loan.project_name : "component");
+    if (!confirm(`Return ${loan.quantity}x "${compName}" back to this location?`)) return;
+    setIsReturningHotspotLoan(true);
+    try {
+      const locId = loan.source_location_id || selectedLeafHotspot.id;
+      await returnLentComponent(loan.id, locId);
+      const comps = await getHotspotComponents(selectedLeafHotspot.id);
+      setLeafComponents(comps);
+      const remaining = await getActiveLoansForHotspotTree(selectedLeafHotspot.id);
+      setActiveLeafLoans(remaining);
+    } catch (err: any) {
+      console.error(err);
+      alert("Failed to return component: " + err.message);
+    } finally {
+      setIsReturningHotspotLoan(false);
+    }
   }, [selectedLeafHotspot]);
 
   // Spatial Notes State
@@ -2486,8 +2506,8 @@ export function RoomView({ roomId, locateHotspotId }: Props) {
                   <div className="space-y-3">
                     <div 
                       onMouseLeave={() => setHighlightedHotspotId(null)}
-                      className={`grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-2.5 ${
-                        isExtendedHotspotsView ? 'max-h-[300px] overflow-y-auto pr-1.5' : ''
+                      className={`grid grid-cols-1 sm:grid-cols-[repeat(auto-fill,minmax(240px,1fr))] gap-2.5 ${
+                        isExtendedHotspotsView ? 'max-h-[320px] overflow-y-auto pr-1.5' : ''
                       }`}
                     >
                       {displayedHotspots.map((hs) => {
@@ -2509,7 +2529,7 @@ export function RoomView({ roomId, locateHotspotId }: Props) {
                             }}
                             onMouseEnter={() => setHighlightedHotspotId(hs.id)}
                             onMouseLeave={() => setHighlightedHotspotId(null)}
-                            className={`p-3 rounded border transition-all cursor-pointer group flex flex-col justify-between ${
+                            className={`p-3 rounded border transition-all cursor-pointer group flex flex-col justify-between w-full min-w-0 ${
                               isMultiSelected
                                 ? 'bg-amber-500/15 border-amber-500/80 shadow-[0_0_12px_rgba(245,158,11,0.25)] ring-1 ring-amber-500/50'
                                 : isHovered
@@ -2524,15 +2544,15 @@ export function RoomView({ roomId, locateHotspotId }: Props) {
                                 : hs.is_leaf ? `Open contents for "${hs.label}"` : `Drill down into "${hs.label}"`
                             }
                           >
-                            <div className="flex items-start justify-between gap-2 min-w-0">
-                              <div className="flex items-center gap-2 min-w-0">
+                            <div className="flex items-center justify-between gap-2.5 w-full min-w-0">
+                              <div className="flex items-center gap-2.5 min-w-0 flex-1">
                                 <button
                                   type="button"
                                   onClick={(e) => {
                                     e.stopPropagation();
                                     handleToggleSelectHotspot(hs);
                                   }}
-                                  className={`p-1 -ml-1 rounded transition-colors ${
+                                  className={`p-1 -ml-1 rounded transition-colors shrink-0 ${
                                     isMultiSelected
                                       ? 'text-amber-400 hover:text-amber-300'
                                       : 'text-brand-text-muted/60 hover:text-amber-300'
@@ -2556,29 +2576,34 @@ export function RoomView({ roomId, locateHotspotId }: Props) {
                                 }`}>
                                   {hs.is_leaf ? <Archive className="h-3.5 w-3.5" /> : <Layers className="h-3.5 w-3.5" />}
                                 </div>
-                                <div className="min-w-0">
-                                  <div className={`text-sm font-bold truncate transition-colors ${
-                                    isMultiSelected
-                                      ? 'text-amber-300 font-semibold'
-                                      : isHovered 
-                                        ? 'text-white' 
-                                        : isSelectedLeaf 
+                                <div className="min-w-0 flex-1">
+                                  <div 
+                                    className={`text-sm font-bold truncate transition-colors ${
+                                      isMultiSelected
+                                        ? 'text-amber-300 font-semibold'
+                                        : isHovered 
                                           ? 'text-white' 
-                                          : 'text-white/90 group-hover:text-brand-accent'
-                                  }`}>
+                                          : isSelectedLeaf 
+                                            ? 'text-white' 
+                                            : 'text-white/90 group-hover:text-brand-accent'
+                                    }`}
+                                    title={hs.label}
+                                  >
                                     {hs.label}
                                   </div>
-                                  <div className="text-[10px] text-brand-text-muted tracking-wider uppercase font-mono mt-0.5 flex items-center gap-1.5">
-                                    <span>{hs.is_leaf ? "Storage Location" : "Opens Sub-View"}</span>
+                                  <div className="text-[10px] text-brand-text-muted tracking-wider uppercase font-mono mt-0.5 flex items-center gap-1.5 min-w-0">
+                                    <span className="truncate whitespace-nowrap">
+                                      {hs.is_leaf ? "Storage Location" : "Opens Sub-View"}
+                                    </span>
                                     {isSelectedLeaf && (
-                                      <span className="text-[9px] text-brand-accent font-semibold px-1 py-0.2 rounded bg-brand-accent/15 border border-brand-accent/30 lowercase">
+                                      <span className="text-[9px] text-brand-accent font-semibold px-1.5 py-0.5 rounded bg-brand-accent/15 border border-brand-accent/30 lowercase shrink-0 leading-none">
                                         open
                                       </span>
                                     )}
                                   </div>
                                 </div>
                               </div>
-                              <ChevronRight className={`h-3.5 w-3.5 shrink-0 transition-transform ${
+                              <ChevronRight className={`h-4 w-4 shrink-0 transition-transform ${
                                 isHovered ? 'text-brand-accent translate-x-0.5' : 'text-brand-text-muted group-hover:text-white'
                               }`} />
                             </div>
@@ -2746,47 +2771,146 @@ export function RoomView({ roomId, locateHotspotId }: Props) {
             
             <div className="p-4 flex-1 overflow-y-auto">
               {/* Active Loans Banner */}
-              {activeLeafLoans.length > 0 && (
-                <div className="mb-4 p-3 bg-amber-950/40 border border-amber-600/50 rounded-lg text-amber-200 text-xs shadow-sm">
-                  <div className="flex items-center justify-between gap-2 mb-1.5">
-                    <div className="flex items-center gap-1.5 font-bold uppercase tracking-wider text-[11px] text-amber-300">
-                      <Share2 className="h-3.5 w-3.5 text-amber-400" />
-                      <span>Items Currently Lent Out ({activeLeafLoans.length})</span>
+              {activeLeafLoans.length > 0 && (() => {
+                const totalUnits = activeLeafLoans.reduce((sum, l) => sum + (l.quantity || 1), 0);
+                const uniqueBorrowers = Array.from(new Set(activeLeafLoans.map(l => l.borrower_name).filter(Boolean)));
+                const singleBorrower = uniqueBorrowers.length === 1 ? uniqueBorrowers[0] : null;
+
+                return (
+                  <div className="mb-4 p-3 bg-amber-950/40 border border-amber-600/50 rounded-lg text-amber-200 text-xs shadow-sm">
+                    <div className="flex items-center justify-between gap-2 mb-1.5">
+                      <div className="flex items-center gap-1.5 font-bold uppercase tracking-wider text-[11px] text-amber-300">
+                        <Share2 className="h-3.5 w-3.5 text-amber-400" />
+                        <span>Items Currently Lent Out ({activeLeafLoans.length})</span>
+                        <span className="text-[10px] font-mono text-brand-gold font-normal">
+                          • {totalUnits} {totalUnits === 1 ? 'unit' : 'units'}
+                        </span>
+                      </div>
+                      {isOnline && (
+                        <button
+                          type="button"
+                          disabled={isReturningHotspotLoan}
+                          onClick={async () => {
+                            if (!confirm(`Return all ${activeLeafLoans.length} lent component(s) back to this location?`)) return;
+                            setIsReturningHotspotLoan(true);
+                            try {
+                              for (const l of activeLeafLoans) {
+                                if (l.source_location_id) await returnLentComponent(l.id, l.source_location_id);
+                              }
+                              const comps = await getHotspotComponents(selectedLeafHotspot.id);
+                              setLeafComponents(comps);
+                              const remaining = await getActiveLoansForHotspotTree(selectedLeafHotspot.id);
+                              setActiveLeafLoans(remaining);
+                            } catch (err: any) {
+                              console.error(err);
+                              alert("Failed to return components: " + err.message);
+                            } finally {
+                              setIsReturningHotspotLoan(false);
+                            }
+                          }}
+                          className="px-2 py-0.5 bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/40 rounded text-[10px] font-bold uppercase tracking-wider transition-colors disabled:opacity-50 flex items-center gap-1"
+                        >
+                          <RotateCcw className="h-2.5 w-2.5" />
+                          <span>{isReturningHotspotLoan ? "Returning..." : "Return All"}</span>
+                        </button>
+                      )}
                     </div>
-                    <button
-                      type="button"
-                      disabled={isReturningHotspotLoan}
-                      onClick={async () => {
-                        if (!confirm(`Return ${activeLeafLoans.length} component(s) back to this location?`)) return;
-                        setIsReturningHotspotLoan(true);
-                        try {
-                          for (const l of activeLeafLoans) {
-                            if (l.source_location_id) await returnLentComponent(l.id, l.source_location_id);
-                          }
-                          const comps = await getHotspotComponents(selectedLeafHotspot.id);
-                          setLeafComponents(comps);
-                          const remaining = await getActiveLoansForHotspotTree(selectedLeafHotspot.id);
-                          setActiveLeafLoans(remaining);
-                        } catch (err: any) {
-                          console.error(err);
-                          alert("Failed to return components: " + err.message);
-                        } finally {
-                          setIsReturningHotspotLoan(false);
-                        }
-                      }}
-                      className="px-2 py-0.5 bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/40 rounded text-[10px] font-bold uppercase tracking-wider transition-colors disabled:opacity-50"
-                    >
-                      {isReturningHotspotLoan ? "Returning..." : "Return All"}
-                    </button>
+
+                    {singleBorrower && (
+                      <div className="text-[11px] text-zinc-300 mb-2">
+                        Lent to <strong className="text-white">{singleBorrower}</strong>
+                        {activeLeafLoans[0].due_date && (
+                          <span> • Due: {new Date(activeLeafLoans[0].due_date).toLocaleDateString()}</span>
+                        )}.
+                      </div>
+                    )}
+
+                    {/* Detailed list of components lent out */}
+                    <div className="pt-2 border-t border-amber-600/30 space-y-1.5 max-h-60 overflow-y-auto pr-0.5 themed-scrollbar">
+                      {activeLeafLoans.map((loan) => {
+                        const compName = loan.component_name || loan.component?.name || (loan.loan_type === 'project' ? loan.project_name : "Component");
+                        const meta = parseHotspotLoanMeta(loan.notes);
+                        const cleanNote = meta ? meta.cleanNotes : loan.notes;
+                        const days = loan.due_date ? calculateLoanDaysRemaining(loan.due_date) : null;
+                        const isOverdue = days !== null && days < 0;
+
+                        return (
+                          <div
+                            key={loan.id}
+                            className="p-2 bg-black/40 border border-amber-500/25 rounded flex items-center justify-between gap-2 text-xs hover:border-amber-500/40 transition-colors"
+                          >
+                            <div className="flex items-center gap-2 min-w-0 flex-1">
+                              <div className="p-1 rounded bg-amber-500/15 text-amber-400 shrink-0">
+                                {loan.loan_type === 'project' ? <Compass className="h-3 w-3" /> : <Package className="h-3 w-3" />}
+                              </div>
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  <span className="font-mono font-bold text-amber-300 text-[11px] shrink-0">
+                                    {loan.quantity}x
+                                  </span>
+                                  {loan.component_id ? (
+                                    <button
+                                      type="button"
+                                      onClick={() => setQuickViewComponentId(loan.component_id)}
+                                      className="font-semibold text-white hover:text-amber-300 text-left truncate transition-colors cursor-pointer"
+                                      title="Quick view component"
+                                    >
+                                      {compName}
+                                    </button>
+                                  ) : (
+                                    <span className="font-semibold text-white truncate">{compName}</span>
+                                  )}
+                                </div>
+
+                                <div className="flex items-center gap-2 text-[10px] text-zinc-400 mt-0.5 flex-wrap">
+                                  {!singleBorrower && (
+                                    <span>To: <strong className="text-zinc-200">{loan.borrower_name}</strong></span>
+                                  )}
+                                  {loan.due_date && (
+                                    <span className={isOverdue ? "text-red-400 font-semibold" : ""}>
+                                      Due {new Date(loan.due_date).toLocaleDateString()}
+                                      {isOverdue && ` (${Math.abs(days!)}d overdue)`}
+                                    </span>
+                                  )}
+                                </div>
+
+                                {cleanNote && (
+                                  <div className="text-[10px] text-amber-200/70 italic truncate mt-0.5">
+                                    {cleanNote}
+                                  </div>
+                                )}
+                              </div>
+                            </div>
+
+                            <div className="flex items-center gap-1 shrink-0">
+                              {loan.component_id && (
+                                <Link
+                                  href={`/inventory/${loan.component_id}`}
+                                  className="p-1 text-zinc-400 hover:text-white rounded hover:bg-white/5 transition-colors"
+                                  title="Open component in full page"
+                                >
+                                  <ExternalLink className="h-3 w-3" />
+                                </Link>
+                              )}
+                              {isOnline && (
+                                <button
+                                  type="button"
+                                  disabled={isReturningHotspotLoan}
+                                  onClick={() => handleReturnSingleLeafLoan(loan)}
+                                  className="p-1 text-amber-300 hover:text-white hover:bg-amber-500/20 rounded transition-colors disabled:opacity-50"
+                                  title="Return this item back to this location"
+                                >
+                                  <RotateCcw className="h-3 w-3" />
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
                   </div>
-                  <div className="text-[11px] text-zinc-300">
-                    Lent to <strong className="text-white">{activeLeafLoans[0].borrower_name}</strong>
-                    {activeLeafLoans[0].due_date && (
-                      <span> • Due: {new Date(activeLeafLoans[0].due_date).toLocaleDateString()}</span>
-                    )}.
-                  </div>
-                </div>
-              )}
+                );
+              })()}
               <div className="flex items-center justify-between mb-3">
                 <div className="text-[10px] tracking-widest text-brand-text-muted uppercase font-medium">Contents</div>
                 <button
